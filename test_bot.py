@@ -26,7 +26,8 @@ class Tests(unittest.TestCase):
 
     def test_missing_and_hot_sensors_alert(self):
         self.assertIn('CPU reading unavailable', bot.faults({}))
-        self.assertIn('PSU approaching configured shutdown limit', bot.faults({'PSU': 62}))
+        self.assertIn('PSU approaching configured shutdown limit', bot.faults({'PSU': 64}))
+        self.assertNotIn('PSU approaching configured shutdown limit', bot.faults({'PSU': 63.75}))
 
     def test_never_invent_power_or_missing_temperatures(self):
         text = bot.report({'time':'now', 'controller':'unknown', 'protection':'unknown'})
@@ -54,11 +55,14 @@ class Tests(unittest.TestCase):
         self.assertIn('Fan 2,750 RPM (50% of max)', text)
         self.assertIn('Recent trend', text)
         self.assertIn('cleared', bot.report(good, cleared=True))
-        watch = dict(good, PSU=60.5, protection='maximum cooling latched')
+        # 62.8 C is the reading that showed red at the old 62 C warning level.
+        watch = dict(good, PSU=62.8, protection='maximum cooling latched')
         text = bot.report(watch)
         self.assertTrue(text.startswith('🟡 <b>Mac mini: Watch</b>'))
-        self.assertIn('PSU near warning level (62°C); fan held at max (known SMC flag)', text)
-        self.assertIn('🟡 PSU 60.5°C — 4.5° below shutdown', text)
+        self.assertIn('PSU near warning level (64°C); fan held at max (known SMC flag)', text)
+        self.assertIn('🟡 PSU 62.8°C — 5.2° below shutdown', text)
+        self.assertIn('🟢 PSU 61.9°C', bot.report(dict(good, PSU=61.9)))
+        self.assertIn('🔴 PSU 64°C — 4° below shutdown', bot.report(dict(good, PSU=64)))
         self.assertNotIn('cleared', bot.report(watch, cleared=True))
         hot = dict(good, GPU=71, controller='inactive', protection='<x>')
         text = bot.report(hot)
@@ -77,6 +81,14 @@ class Tests(unittest.TestCase):
         self.assertNotIn('CPU speed limited', ' '.join(bot.faults({'CPU speed limit MHz': None})))
         self.assertEqual(bot.temperature_level('CPU', 74.9), bot.YELLOW)
         self.assertEqual(bot.temperature_level('CPU', 75), bot.RED)
+
+    def test_shutdown_off_from_guard_status(self):
+        sample = {'time': 'now', 'controller': 'active', 'protection': 'maximum cooling latched',
+                  'shutdown off': True}
+        self.assertIn('Thermal guard automatic shutdown off', bot.faults(sample))
+        text = bot.report(sample)
+        self.assertIn('🟡 Automatic shutdown off: limits are logged, not enforced', text)
+        self.assertNotIn('shutdown off', ' '.join(bot.faults({'shutdown off': False})))
 
     def test_private_atomic_storage(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -178,7 +178,7 @@ Warnings currently trigger at:
 | CPU | At least 75°C |
 | CPU speed | The thermal guard limits the CPU speed (from 80°C) |
 | GPU | At least 70°C |
-| PSU | At least 62°C |
+| PSU | At least 64°C |
 | Memory sensor | At least 55°C |
 | `TN1F` or `TN1S` | At least 70°C |
 | Available RAM | Less than 0.5 GiB |
