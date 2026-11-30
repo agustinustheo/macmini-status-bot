@@ -2,7 +2,8 @@
 
 Check a Linux Mac mini from Telegram with a **Status Check** button. Receive
 hourly health summaries and alerts when monitored conditions change. Check the
-T3 Code server and its Claude and Codex providers, and refresh or restart them.
+T3 Code server and each enabled provider (Claude, Codex, and OpenCode), and refresh
+or restart them.
 
 Built for an older machine: Python's standard library, Linux sensor files, and
 Telegram long polling. No AI runtime, database, web server, or pip dependencies.
