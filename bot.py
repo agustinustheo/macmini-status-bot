@@ -614,6 +614,16 @@ def run():
             time.sleep(30)
 
 
+def plain(text):
+    """Terminal output: drop Telegram HTML markup."""
+    return html.unescape(re.sub(r'<[^>]+>', '', text))
+
+
+def machine_json(sample):
+    """One JSON line for another local program: the sample, its faults, and the plain report."""
+    return json.dumps({'sample': sample, 'faults': faults(sample), 'report': plain(report(sample))})
+
+
 def setup():
     token = getpass.getpass('Bot token (hidden): ').strip()
     uid = int(input('Your numeric Telegram user ID: '))
@@ -626,12 +636,12 @@ def setup():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['run', 'status', 'setup'])
+    parser.add_argument('action', choices=['run', 'status', 'json', 'setup'])
     action = parser.parse_args().action
     if action == 'status':
-        sample = Sampler().sample()
-        # Terminal output: drop Telegram HTML markup.
-        print(html.unescape(re.sub(r'<[^>]+>', '', report(sample))))
+        print(plain(report(Sampler().sample())))
+    elif action == 'json':
+        print(machine_json(Sampler().sample()))
     elif action == 'setup':
         setup()
     else:

@@ -174,6 +174,21 @@ class T3Tests(unittest.TestCase):
             self.assertIsNone(bot.authorized(update, {'user_id': 1, 'chat_id': 1}))
 
 
+class JsonTests(unittest.TestCase):
+    def test_json_action_is_one_line_with_sample_faults_and_plain_report(self):
+        sample = {'time': 'now', 'controller': 'active', 'protection': '<x>',
+                  't3': t3(answers=False)}
+        line = bot.machine_json(sample)
+        self.assertNotIn('\n', line)
+        data = bot.json.loads(line)
+        self.assertEqual(data['sample']['t3']['state'], 'active')
+        self.assertEqual(data['faults'], bot.faults(sample))
+        self.assertIn('T3 server not answering', data['faults'])
+        self.assertIn('Mac mini: Needs attention', data['report'])
+        self.assertIn('Cooling mode <x>', data['report'])
+        self.assertNotIn('<b>', data['report'])
+
+
 class ControlTests(unittest.TestCase):
     def test_restart_needs_matching_confirmation(self):
         controls = bot.Controls()

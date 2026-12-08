@@ -165,6 +165,12 @@ fault keeps reports at 🟡 even when temperatures are fine. Hourly summaries ad
 recent average/peak trend. The local `bot.py status` command prints the same
 report without markup.
 
+`python3 bot.py json` prints one JSON line with the same sample, its warning
+list, and the report as plain text. It contacts no network service and needs no
+configuration. Another local program, such as a monitor on a second machine that
+connects through SSH, can read this line. Do not run a second Telegram polling
+client for the same bot.
+
 Hourly averages and peaks cover the retained samples, which can span more than an
 hour. They are **sampled peaks**, not a guarantee that brief spikes were captured.
 CPU usage includes all host processes and is measured since the preceding sample;
