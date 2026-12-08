@@ -21,8 +21,8 @@ and shutdown.
 | CPU activity | Host-wide usage across the measurement interval |
 | Memory | Available RAM and occupied swap |
 | Thermal controller | Service state and interpreted cooling mode |
-| Power consumption | Explicitly unavailable until supported metering is implemented |
-| T3 Code | Server state, version, uptime, local answer, remote tunnel, and each provider's version, status, and last message |
+| Power consumption | Not reported until supported metering is implemented |
+| T3 Code | Server state, version, uptime, local answer, remote tunnel, and each provider's version and model count. A provider that is not ready or not authenticated also shows its status, authentication state, and last message |
 
 **Watts and kWh are not estimated from CPU usage or PSU temperature.** The current
 implementation has no wall-power meter integration. The physical locations of
@@ -166,8 +166,12 @@ recent average/peak trend. The local `bot.py status` command prints the same
 report without markup.
 
 `python3 bot.py json` prints one JSON line with the same sample, its warning
-list, and the report as plain text. It contacts no network service and needs no
-configuration. Another local program, such as a monitor on a second machine that
+list (`faults`), the verdict (`headline`: `level`, `text`, and `notes`), the
+report sections (`sections`: each has a `title` and `rows` of `[level, text]`),
+and the report as plain text (`report`). The sections and the text report come
+from the same code, so they show the same levels. The row text is plain text,
+not HTML: a program that sends it to Telegram must escape it. It contacts no
+network service and needs no configuration. Another local program, such as a monitor on a second machine that
 connects through SSH, can read this line. Do not run a second Telegram polling
 client for the same bot.
 
@@ -264,7 +268,7 @@ systemctl --user show macmini-status-bot.service \
 | Startup failure | Config permissions/values, outbound HTTPS, or an existing webhook |
 | Repeated generic retry messages | Connectivity, token validity, chat access, or another polling client |
 | Missing temperatures | Check thermal drivers and compare with `python3 bot.py status` |
-| Power consumption unavailable | Expected: a supported meter integration has not been implemented |
+| No power consumption in the report | Expected: a supported meter integration has not been implemented |
 
 Error logs intentionally omit raw Telegram responses and exception URLs to avoid
 leaking the bot token. Re-run `python3 bot.py setup` to replace credentials, then

@@ -33,7 +33,7 @@ class Tests(unittest.TestCase):
         text = bot.report({'time':'now', 'controller':'unknown', 'protection':'unknown'})
         self.assertIn('🔴 CPU: no reading', text)
         self.assertIn('Needs attention', text)
-        self.assertIn('Wall power not measured', text)
+        self.assertNotIn('power', text.lower())
 
     def test_report_verdict_levels_and_escaping(self):
         good = {'time':'2026-10-05T17:14:23+07:00', 'controller':'active',
@@ -130,9 +130,25 @@ class T3Tests(unittest.TestCase):
         text = bot.report({'time': 'now', 'controller': 'active',
                            'protection': 'temperature curve', 't3': t3()})
         self.assertIn('🤖 T3 Code', text)
-        self.assertIn('🟢 Server 0.1.1 running for 1 h 0 min', text)
-        self.assertIn('🟢 Claude 2.1.308: ready, authenticated, 13 models', text)
+        self.assertIn('🟢 Server 0.1.1, up 1 h 0 min', text)
+        self.assertIn('🟢 Claude 2.1.308 · 13 models\n', text)
+        self.assertRegex(text, r'⚪ Providers checked \d\d:\d\d$')
+        self.assertNotIn('authenticated', text)
+        self.assertIn('🟢 Server 0.1.1 running\n', bot.report(
+            {'time': 'now', 'controller': 'active', 'protection': 'temperature curve',
+             't3': t3(uptime=None)}))
         self.assertEqual(bot.t3_faults(t3()), set())
+
+    def test_provider_detail_shows_only_when_something_is_wrong(self):
+        provider = t3()['check']['providers'][0]
+        # A ready provider's message repeats the model count, so it stays out.
+        ready = dict(provider, message='Claude 2.1.308 lists 13 models.')
+        self.assertEqual(bot.provider_row(ready), (bot.GREEN, 'Claude 2.1.308 · 13 models'))
+        self.assertEqual(bot.provider_row(dict(ready, auth='unknown')),
+                         (bot.GREEN, 'Claude 2.1.308: ready, unknown · 13 models — '
+                                     'Claude 2.1.308 lists 13 models.'))
+        self.assertEqual(bot.provider_row(dict(provider, status='error', version=None, message='x' * 500)),
+                         (bot.RED, 'Claude: error, authenticated · 13 models — ' + 'x' * 160))
 
     def test_server_and_tunnel_faults(self):
         self.assertIn('T3 server failed', bot.t3_faults(t3(state='failed')))
@@ -150,8 +166,7 @@ class T3Tests(unittest.TestCase):
         self.assertIn('Claude provider warning', bot.t3_faults(t3(uptime=3600, check=check)))
         text = bot.report({'time': 'now', 'controller': 'active',
                            'protection': 'temperature curve', 't3': t3(check=check)})
-        self.assertIn('🟡 Claude 2.1.308: warning', text)
-        self.assertIn('Timed out &lt;25s&gt;', text)
+        self.assertIn('🟡 Claude 2.1.308: warning, authenticated · 13 models — Timed out &lt;25s&gt;', text)
 
     def test_failed_stale_and_missing_checks(self):
         check = dict(t3()['check'], error='RuntimeError: WebSocket upgrade rejected')
@@ -175,12 +190,24 @@ class T3Tests(unittest.TestCase):
 
 
 class JsonTests(unittest.TestCase):
-    def test_json_action_is_one_line_with_sample_faults_and_plain_report(self):
+    def test_json_action_is_one_line_with_sample_faults_sections_and_plain_report(self):
         sample = {'time': 'now', 'controller': 'active', 'protection': '<x>',
                   't3': t3(answers=False)}
         line = bot.machine_json(sample)
         self.assertNotIn('\n', line)
         data = bot.json.loads(line)
+        self.assertEqual(data['headline']['level'], bot.RED)
+        self.assertEqual(data['headline']['text'], 'Needs attention')
+        self.assertIn('T3 not answering', data['headline']['notes'])
+        self.assertEqual([section['title'] for section in data['sections']],
+                         ['🌡 Temperatures', '💻 System', '🛡 Protection', '🤖 T3 Code'])
+        self.assertEqual(data['sections'][0]['rows'][0], [bot.RED, 'CPU: no reading'])
+        # The sections are plain text, and they are the rows of the report.
+        self.assertIn([bot.YELLOW, 'Cooling mode <x>'], data['sections'][2]['rows'])
+        for section in data['sections']:
+            for level, text in section['rows']:
+                self.assertIn(level, (bot.GREEN, bot.YELLOW, bot.RED, bot.GREY))
+                self.assertIn(f'{level} {text}', data['report'])
         self.assertEqual(data['sample']['t3']['state'], 'active')
         self.assertEqual(data['faults'], bot.faults(sample))
         self.assertIn('T3 server not answering', data['faults'])

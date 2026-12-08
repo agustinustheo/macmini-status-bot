@@ -239,7 +239,7 @@ TEMPERATURES = ('CPU', 'GPU', 'PSU', 'Memory', 'TN1F', 'TN1S')
 WARN = {'CPU': 75, 'GPU': 70, 'PSU': 64, 'Memory': 55, 'TN1F': 70, 'TN1S': 70}
 SHUTDOWN = {'CPU': 85, 'GPU': 75, 'PSU': 68, 'Memory': 60, 'TN1F': 75, 'TN1S': 75}
 FAN_MAX = 5500
-GREEN, YELLOW, RED = '🟢', '🟡', '🔴'
+GREEN, YELLOW, RED, GREY = '🟢', '🟡', '🔴', '⚪'
 COOLING = {'temperature curve': (GREEN, 'Normal fan curve'),
            'maximum cooling latched': (YELLOW, 'Fan held at maximum (SMC fault flag latched)'),
            'critical shutdown requested': (RED, 'Critical temperature: shutdown requested')}
@@ -306,21 +306,34 @@ def duration(seconds):
     return f'{hours} h {minutes % 60} min' if hours < 48 else f'{hours // 24} days'
 
 
-def local_time(timestamp):
+def local_time(timestamp, form='%a %H:%M'):
     try:
         then = datetime.datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
-        return then.astimezone().strftime('%a %H:%M')
+        return then.astimezone().strftime(form)
     except (AttributeError, TypeError, ValueError):
         return 'unknown time'
+
+
+def provider_row(provider):
+    """One provider. The status, the sign-in state and the message show only when something is wrong."""
+    status, auth = provider.get('status'), provider.get('auth')
+    level = GREEN if status == 'ready' else YELLOW if status == 'warning' else RED
+    fine = level == GREEN and auth == 'authenticated'
+    text = f"{provider.get('name')} {provider.get('version') or ''}".strip()
+    if not fine:
+        text += f': {status}, {auth}'
+    text += f" · {provider.get('models')} models"
+    if not fine and provider.get('message'):
+        text += ' — ' + str(provider['message'])[:160]
+    return level, text
 
 
 def t3_rows(t3):
     """Report rows and short notes for the T3 server and its providers."""
     rows, notes = [], []
     if t3['state'] == 'active':
-        text = f"Server {t3.get('version') or '(version unknown)'} running"
-        if t3.get('uptime') is not None:
-            text += ' for ' + duration(t3['uptime'])
+        text = f"Server {t3.get('version') or '(version unknown)'}"
+        text += ', up ' + duration(t3['uptime']) if t3.get('uptime') is not None else ' running'
         if t3.get('restarts'):
             text += f", {t3['restarts']} automatic restarts"
         rows.append((GREEN, text))
@@ -342,15 +355,10 @@ def t3_rows(t3):
         notes.append('T3 provider status unknown')
         return rows, notes
     for provider in check.get('providers', []):
-        status = provider.get('status')
-        text = (f"{provider.get('name')} {provider.get('version') or ''}: {status}, "
-                f"{provider.get('auth')}, {provider.get('models')} models")
-        if provider.get('message'):
-            text += ' — ' + provider['message'][:160]
-        level = GREEN if status == 'ready' else YELLOW if status == 'warning' else RED
+        level, text = provider_row(provider)
         rows.append((level, text))
         if level != GREEN:
-            notes.append(f"{provider.get('name')} {status}")
+            notes.append(f"{provider.get('name')} {provider.get('status')}")
     when = local_time(check.get('finishedAt'))
     age = seconds_since(check.get('finishedAt'))
     if check.get('error'):
@@ -360,7 +368,7 @@ def t3_rows(t3):
         rows.append((YELLOW, f'Last provider check {when} is out of date'))
         notes.append('T3 provider check out of date')
     else:
-        rows.append(('⚪', f"Providers checked {when} ({check.get('mode')})"))
+        rows.append((GREY, 'Providers checked ' + local_time(check.get('finishedAt'), '%H:%M')))
     return rows, notes
 
 
@@ -372,12 +380,11 @@ def temperature_level(key, v):
     return RED if v >= WARN[key] else YELLOW if v >= WARN[key] - 2 else GREEN
 
 
-def report(sample, history=(), title='Status check', cleared=False):
-    """Telegram HTML message with a one-line verdict and per-reading levels."""
-    try:
-        when = datetime.datetime.fromisoformat(sample['time']).strftime('%a %d %b, %H:%M')
-    except ValueError:
-        when = sample['time']
+def summary(sample):
+    """The verdict, its reasons, and the titled sections of rows (level, text) for one sample.
+
+    The Telegram report and the `json` action both come from this, so they show the same levels.
+    """
     rows, notes = [], []
     for key in TEMPERATURES:
         v = sample.get(key)
@@ -409,15 +416,15 @@ def report(sample, history=(), title='Status check', cleared=False):
         load.append((YELLOW, 'Disk: no reading'))
     swap, swap_total = sample.get('Swap used GiB'), sample.get('Swap total GiB')
     if swap is not None and swap_total:
-        load.append(('⚪', f'Swap {100 * swap / swap_total:.0f}% used ({swap:.1f} of {swap_total:.1f} GiB)'))
+        load.append((GREY, f'Swap {100 * swap / swap_total:.0f}% used ({swap:.1f} of {swap_total:.1f} GiB)'))
     busy = sample.get('CPU usage %')
-    load.append(('⚪', f'CPU {busy:.0f}% busy' if busy is not None else 'CPU load: no reading'))
+    load.append((GREY, f'CPU {busy:.0f}% busy' if busy is not None else 'CPU load: no reading'))
     rpm = sample.get('Fan RPM')
     if rpm is None:
         load.append((RED, 'Fan: no reading'))
         notes.append('fan reading missing')
     else:
-        load.append(('⚪', f'Fan {rpm:,.0f} RPM ({min(100, 100 * rpm / FAN_MAX):.0f}% of max)'))
+        load.append((GREY, f'Fan {rpm:,.0f} RPM ({min(100, 100 * rpm / FAN_MAX):.0f}% of max)'))
     guard = []
     if sample['controller'] == 'active':
         guard.append((GREEN, 'Thermal guard running'))
@@ -439,20 +446,30 @@ def report(sample, history=(), title='Status check', cleared=False):
     if 't3' in sample:
         services, service_notes = t3_rows(sample['t3'])
         notes += service_notes
-    levels = [lv for lv, _ in rows + load + guard + services]
-    overall = RED if RED in levels else YELLOW if YELLOW in levels else GREEN
-    verdict = {GREEN: 'All good', YELLOW: 'Watch', RED: 'Needs attention'}[overall]
-    def section(heading, items):
-        return [f'<b>{heading}</b>'] + [f'{lv} {html.escape(t)}' for lv, t in items]
-    lines = [f'{overall} <b>Mac mini: {verdict}</b>']
-    if notes:
-        summary = '; '.join(notes)
-        lines.append(html.escape(summary[0].upper() + summary[1:]))
-    lines += [f'<i>{html.escape(title)} · {html.escape(when)}</i>', '']
-    lines += section('🌡 Temperatures', rows) + [''] + section('💻 System', load)
-    lines += [''] + section('🛡 Protection', guard)
+    sections = [('🌡 Temperatures', rows), ('💻 System', load), ('🛡 Protection', guard)]
     if services:
-        lines += [''] + section('🤖 T3 Code', services)
+        sections.append(('🤖 T3 Code', services))
+    levels = [lv for _, items in sections for lv, _ in items]
+    overall = RED if RED in levels else YELLOW if YELLOW in levels else GREEN
+    return {'level': overall, 'verdict': {GREEN: 'All good', YELLOW: 'Watch', RED: 'Needs attention'}[overall],
+            'notes': notes, 'sections': sections}
+
+
+def report(sample, history=(), title='Status check', cleared=False):
+    """Telegram HTML message with a one-line verdict and per-reading levels."""
+    try:
+        when = datetime.datetime.fromisoformat(sample['time']).strftime('%a %d %b, %H:%M')
+    except ValueError:
+        when = sample['time']
+    result = summary(sample)
+    overall = result['level']
+    lines = [f"{overall} <b>Mac mini: {result['verdict']}</b>"]
+    if result['notes']:
+        reasons = '; '.join(result['notes'])
+        lines.append(html.escape(reasons[0].upper() + reasons[1:]))
+    lines.append(f'<i>{html.escape(title)} · {html.escape(when)}</i>')
+    for heading, items in result['sections']:
+        lines += ['', f'<b>{heading}</b>'] + [f'{lv} {html.escape(t)}' for lv, t in items]
     if history:
         lines += ['', f'<b>📈 Recent trend</b> ({len(history)} samples, avg / peak)']
         for key, unit in (('CPU', '°C'), ('GPU', '°C'), ('PSU', '°C'), ('CPU usage %', '% busy')):
@@ -462,7 +479,6 @@ def report(sample, history=(), title='Status check', cleared=False):
                 lines.append(f'{html.escape(label)}: {num(sum(nums) / len(nums))} / {num(max(nums))}{unit}')
     if cleared and overall == GREEN:
         lines += ['', '✅ Previously reported alerts have cleared.']
-    lines += ['', '<i>Wall power not measured.</i>']
     return '\n'.join(lines)
 
 
@@ -620,8 +636,18 @@ def plain(text):
 
 
 def machine_json(sample):
-    """One JSON line for another local program: the sample, its faults, and the plain report."""
-    return json.dumps({'sample': sample, 'faults': faults(sample), 'report': plain(report(sample))})
+    """One JSON line for another local program.
+
+    It has the sample, its faults, the verdict, the report sections as rows of [level, text],
+    and the same report as plain text.
+    """
+    result = summary(sample)
+    return json.dumps({
+        'sample': sample, 'faults': faults(sample),
+        'headline': {'level': result['level'], 'text': result['verdict'], 'notes': result['notes']},
+        'sections': [{'title': title, 'rows': [list(row) for row in rows]}
+                     for title, rows in result['sections']],
+        'report': plain(report(sample))})
 
 
 def setup():
